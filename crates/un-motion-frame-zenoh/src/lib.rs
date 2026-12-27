@@ -1,77 +1,61 @@
-//! UNMotionFrame を **Zenoh で Pub/Sub** するための公式 wire 規約とユーティリティ。
+//! UNMotionFrame compatibility codec and UNLink publisher/subscriber.
 //!
-//! 設計目標:
+//! Historical Rust API names and Cargo features remain valid for products
+//! loading existing profiles. The runtime transport is UNLink, with local IPC
+//! and paired QUIC. Legacy v1 payloads do not imply Zenoh network compatibility.
+//! Use InMemoryBackend or ReplayBackend for tests without a live session.
 //!
-//! - `un-motion-frame` で定義されたスキーマを意味的に保ったまま、Zenoh を通じて Publisher / Subscriber 間で交換する。
-//! - **トポロジ非依存**: peer-to-peer / router 経由 / loopback いずれでも同じコードで動く。
-//! - **ペイロード形式の単一化**: 送受双方が同じ MessagePack エンコーディングを共有する。
-//! - **テスト容易性**: 実 Zenoh セッションを開かなくても `InMemoryBackend` / `ReplayBackend` で
-//!   Publisher / Subscriber を結線できる。
-//! - **スキーマ進化の互換性**: Zenoh の key expression に `vN` セグメントを含め、
-//!   major 互換版だけが同じ key で交換されるようにする。
+//! # Live input (2.0)
 //!
-//! # 典型的な使い方
-//!
-//! ## Publisher 側 (UNMotion)
-//!
-//! ```ignore
-//! use un_motion_frame_zenoh::{Publisher, ZenohSessionBackend, ZenohTopicStrategy};
-//! use un_motion_frame::UNMotionFrame;
-//!
-//! let backend = ZenohSessionBackend::open_default()?;
-//! let mut publisher = Publisher::new(backend).with_strategy(ZenohTopicStrategy::default());
-//!
-//! let frame = UNMotionFrame::new(1);
-//! publisher.send(&frame)?;
-//! # anyhow::Ok(())
+//! ```
+//! use un_motion_frame::{CoordinateSpace, UNMotionFrame, live::{Controls, LiveFrame}};
+//! use un_motion_frame_zenoh::{InMemoryBackend, Publisher, Subscriber, ZenohTopicStrategy};
+//! let mut bus = InMemoryBackend::new();
+//! let sub = Subscriber::declare_live(&mut bus, ZenohTopicStrategy::default()).unwrap();
+//! let mut publisher = Publisher::new(bus);
+//! let mut frame = UNMotionFrame::new(1);
+//! frame.sender_id = Some("example-instance".into()); // Use a unique ID per running sender.
+//! frame.header.coordinate_space = CoordinateSpace::UNMotion;
+//! let input = LiveFrame::new(frame, Controls::default()).unwrap();
+//! publisher.send_live(&input).unwrap();
+//! let message = sub.try_recv_message().unwrap();
+//! assert_eq!(sub.decode_live(&message).unwrap(), input);
 //! ```
 //!
-//! ## Subscriber 側 (UN Avatar)
-//!
-//! ```ignore
-//! use un_motion_frame_zenoh::{Subscriber, ZenohSubscriberBackend, ZenohTopicStrategy};
-//!
-//! let mut backend = ZenohSubscriberBackend::open_default()?;
-//! let subscriber = Subscriber::declare(&mut backend, ZenohTopicStrategy::default())?;
-//!
-//! while let Some(frame) = subscriber.try_recv_frame()? {
-//!     // 受信した UNMotionFrame を retarget / render に流す。
-//! }
-//! # anyhow::Ok(())
-//! ```
-//!
-//! # Wire 規約
-//!
-//! - エンコーディング: **MessagePack** (`rmp-serde`)。Producer/Consumer 双方で `encode_frame` /
-//!   `decode_frame` を経由することを推奨。
-//! - key 形式: 既定で `un-motion/frame/v1`。`ZenohTopicStrategy::ByPrimarySource` を選ぶと
-//!   `un-motion/frame/v1/<primary-source-id>`、`ByStreamId` を選ぶと
-//!   `un-motion/frame/v1/<stream-id>` を組み立てる。
-//! - Subscriber は既定で `un-motion/frame/v1` または `un-motion/frame/v1/**` を購読する。
-//! - schema major が上がるたびに `vN` セグメントが上がる。旧版の subscriber は旧 key だけ
-//!   購読し、新版の publisher は新 key にだけ流すことで **クロスメジャー間の事故** を避ける。
-//!
+//! Live protobuf uses `unmf/live/v2/<mode>/<base>[/<segment>]`. Validate the route and
+//! apply the receiver's channel policy after decoding. The earlier `send` and
+//! `declare` APIs remain for migration and do not carry live control semantics.
+
 //! `docs/zenoh-transport.md` も参照。
 
 #![forbid(unsafe_code)]
 
+pub mod asset;
 mod codec;
 mod error;
 mod in_memory;
+#[cfg(feature = "zenoh-transport")]
+pub mod lan;
+#[cfg(feature = "zenoh-transport")]
+pub mod local;
 mod publisher;
 mod replay;
 mod subscriber;
 mod topic;
 mod transport;
+mod v1;
+mod wire;
 
 pub use codec::{decode_frame, encode_frame};
 pub use error::Error;
 pub use in_memory::{InMemoryBackend, PublishedMessage};
 pub use publisher::{Publisher, PublisherBackend};
 pub use replay::ReplayBackend;
-pub use subscriber::{ReceivedMessage, Subscriber, SubscriberBackend, SubscriptionHandle};
+pub use subscriber::{FrameReader, ReceivedMessage, Subscriber, SubscriberBackend, SubscriptionHandle};
 pub use topic::{TopicMode, ZenohTopicStrategy, sanitize_segment};
 pub use transport::ZenohSessionConfig;
+pub use v1::{MIC_EXPRESSIONS, SPEECH_EXPRESSIONS, decode_frame_v1, encode_frame_v1};
+pub use wire::{decode_live, encode_live};
 
 #[cfg(feature = "zenoh-transport")]
 pub use publisher::ZenohSessionBackend;
@@ -81,4 +65,7 @@ pub use subscriber::ZenohSubscriberBackend;
 /// この crate が想定する UNMotionFrame の schema major version。
 ///
 /// `ZenohTopicStrategy::default()` の `schema_major` と一致する。
-pub const SCHEMA_MAJOR: u16 = 1;
+pub const SCHEMA_MAJOR: u16 = 2;
+
+/// Historical TCP port for reading old profiles. UNLink does not open a TCP listener.
+pub const DEFAULT_UNMFZ_TCP_PORT: u16 = 47_447;

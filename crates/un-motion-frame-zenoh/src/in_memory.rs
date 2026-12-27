@@ -11,8 +11,8 @@ use crate::{
 /// プロセス内 publish/subscribe 用の testing バックエンド。
 ///
 /// 同じ `InMemoryBackend` インスタンス (および `.clone()` で得られる同等の view) を
-/// Publisher と Subscriber の両方に渡すと、Zenoh セッションを開かずに Pub/Sub の
-/// **wire 規約** (key 構築・MessagePack エンコード・受信側ハンドラ) を統合テストできる。
+/// Publisher と Subscriber の両方に渡すと、UNLink セッションを開かずに Pub/Sub の
+/// **wire 規約** (key 構築・エンコード・受信側ハンドラ) を統合テストできる。
 ///
 /// 内部状態は `Arc<Mutex<_>>` で共有しており、`clone()` は安価。
 #[derive(Clone, Default)]
@@ -130,9 +130,7 @@ fn match_segments(pattern: &[&str], key: &[&str]) -> bool {
 			}
 		}
 		(Some((&"*", rest_pat)), Some((_, rest_key))) => match_segments(rest_pat, rest_key),
-		(Some((p_seg, rest_pat)), Some((k_seg, rest_key))) if p_seg == k_seg => {
-			match_segments(rest_pat, rest_key)
-		}
+		(Some((p_seg, rest_pat)), Some((k_seg, rest_key))) if p_seg == k_seg => match_segments(rest_pat, rest_key),
 		_ => false,
 	}
 }

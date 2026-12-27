@@ -1,16 +1,15 @@
 //! `InMemoryBackend` を使った Publisher → Subscriber の roundtrip 検証。
 //!
-//! 本物の Zenoh セッションを開かずに wire 規約 (`encode_frame` / `decode_frame` /
+//! 本物の UNLink セッションを開かずに wire 規約 (`encode_frame` / `decode_frame` /
 //! `ZenohTopicStrategy::key_expr_for_frame` / Subscriber 受信ハンドラ) を一気通貫で確認する。
 
 use un_motion_frame::{MotionSourceInfo, MotionSourceKind, TrackingState, UNMotionFrame};
-use un_motion_frame_zenoh::{
-	InMemoryBackend, Publisher, Subscriber, TopicMode, ZenohTopicStrategy,
-};
+use un_motion_frame_zenoh::{InMemoryBackend, Publisher, Subscriber, TopicMode, ZenohTopicStrategy};
 
 fn make_frame(seq: u64, stream_id: &str, source_id: &str) -> UNMotionFrame {
 	let mut frame = UNMotionFrame::new(seq);
 	frame.header.stream_id = Some(stream_id.to_string());
+	frame.sender_id = Some("test".to_string());
 	frame.header.expected_dt_ns = Some(16_666_667);
 	frame.sources.push(MotionSourceInfo {
 		source_id: source_id.to_string(),
@@ -39,7 +38,7 @@ fn publisher_to_subscriber_default_topic_roundtrip() {
 
 	let published = backend.published();
 	assert_eq!(published.len(), 1);
-	assert_eq!(published[0].key_expr, "un-motion/frame/v1");
+	assert_eq!(published[0].key_expr, "un-motion/frame/v2");
 }
 
 #[test]
@@ -48,7 +47,7 @@ fn publisher_to_subscriber_by_primary_source_uses_wildcard_subscribe() {
 
 	let strategy = ZenohTopicStrategy::new("un-motion/frame", TopicMode::ByPrimarySource);
 	let subscriber = Subscriber::declare(&mut backend, strategy.clone()).expect("subscriber declared");
-	assert_eq!(subscriber.strategy().subscribe_key_expr(), "un-motion/frame/v1/**");
+	assert_eq!(subscriber.strategy().subscribe_key_expr(), "un-motion/frame/v2/**");
 
 	let mut publisher = Publisher::new(backend.clone()).with_strategy(strategy);
 	let frame_a = make_frame(1, "rt0", "webcam:cam0");
@@ -62,8 +61,8 @@ fn publisher_to_subscriber_by_primary_source_uses_wildcard_subscribe() {
 	assert_eq!(r_b.header.sequence, 2);
 
 	let published = backend.published();
-	assert_eq!(published[0].key_expr, "un-motion/frame/v1/webcam_cam0");
-	assert_eq!(published[1].key_expr, "un-motion/frame/v1/webcam_cam1");
+	assert_eq!(published[0].key_expr, "un-motion/frame/v2/webcam_cam0");
+	assert_eq!(published[1].key_expr, "un-motion/frame/v2/webcam_cam1");
 }
 
 #[test]
@@ -85,8 +84,8 @@ fn publisher_to_subscriber_by_stream_id_routes_per_stream() {
 	assert_eq!(r_b.header.stream_id.as_deref(), Some("rt1"));
 
 	let published = backend.published();
-	assert_eq!(published[0].key_expr, "un-motion/frame/v1/rt0");
-	assert_eq!(published[1].key_expr, "un-motion/frame/v1/rt1");
+	assert_eq!(published[0].key_expr, "un-motion/frame/v2/rt0");
+	assert_eq!(published[1].key_expr, "un-motion/frame/v2/rt1");
 }
 
 #[test]
@@ -94,8 +93,8 @@ fn replay_backend_delivers_queued_frames() {
 	let mut backend = un_motion_frame_zenoh::ReplayBackend::new();
 	let frame_a = make_frame(101, "rep", "replay:cam0");
 	let frame_b = make_frame(102, "rep", "replay:cam0");
-	backend.push_frame("un-motion/frame/v1", &frame_a).unwrap();
-	backend.push_frame("un-motion/frame/v1", &frame_b).unwrap();
+	backend.push_frame("un-motion/frame/v2", &frame_a).unwrap();
+	backend.push_frame("un-motion/frame/v2", &frame_b).unwrap();
 
 	let subscriber = Subscriber::declare(&mut backend, ZenohTopicStrategy::default()).expect("subscriber declared");
 
@@ -106,7 +105,7 @@ fn replay_backend_delivers_queued_frames() {
 
 	// declare 後に push_frame したものも live で届く。
 	let frame_c = make_frame(103, "rep", "replay:cam0");
-	backend.push_frame("un-motion/frame/v1", &frame_c).unwrap();
+	backend.push_frame("un-motion/frame/v2", &frame_c).unwrap();
 	let r_c = subscriber.try_recv_frame().expect("decode c").expect("got c");
 	assert_eq!(r_c, frame_c);
 }

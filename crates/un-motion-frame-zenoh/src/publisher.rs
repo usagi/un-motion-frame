@@ -1,30 +1,53 @@
 use un_motion_frame::UNMotionFrame;
 
-use crate::{Error, ZenohTopicStrategy, encode_frame};
+use crate::{Error, ZenohTopicStrategy, encode_frame, encode_frame_v1};
 
 /// Publisher のバックエンドが満たす最低限の契約。
 ///
-/// 「指定された key に payload を put する」だけを抽象化することで、Zenoh セッションを実際に
+/// 「指定された key に payload を put する」だけを抽象化することで、UNLink セッションを実際に
 /// 開いた状態と、テスト用 InMemory バックエンドを同じコードで使い分けられるようにする。
 pub trait PublisherBackend: Send {
 	fn put(&mut self, key_expr: &str, payload: &[u8]) -> Result<(), Error>;
 }
 
-/// UNMotionFrame を Zenoh (またはモック) に publish するエントリーポイント。
+/// UNMotionFrame を UNLink (またはモック) に publish するエントリーポイント。
 ///
 /// `Publisher` 自体は backend (`PublisherBackend`) と key 構築規約 (`ZenohTopicStrategy`)
-/// を保持するだけで、本物の Zenoh セッションは [`ZenohSessionBackend`] が握っている。
+/// を保持するだけで、本物の UNLink セッションは [`ZenohSessionBackend`] が握っている。
 pub struct Publisher<B: PublisherBackend> {
 	backend: B,
 	strategy: ZenohTopicStrategy,
+	sender_id: String,
+	v1: bool,
+}
+
+/// 起動ごと、Publisher ごとに重ならない値。
+fn new_sender_id() -> String {
+	use std::hash::{BuildHasher, RandomState};
+	format!("{:016x}{:016x}", RandomState::new().hash_one(0), RandomState::new().hash_one(1))
 }
 
 impl<B: PublisherBackend> Publisher<B> {
+	pub fn send_live(&mut self, live: &un_motion_frame::live::LiveFrame) -> Result<(), Error> {
+		if self.v1 || self.strategy.schema_major != 2 {
+			return Err(Error::Live("incompatible publisher"));
+		}
+		self.backend.put(&self.strategy.live_key(live.frame())?, &crate::encode_live(live))
+	}
+
 	pub fn new(backend: B) -> Self {
 		Self {
 			backend,
 			strategy: ZenohTopicStrategy::default(),
+			sender_id: new_sender_id(),
+			v1: false,
 		}
+	}
+
+	/// 版1 だけを読める相手のために、`<base>/v1` へも送る。本人以外の体は、版1 では送らない。
+	pub fn with_v1(mut self, enabled: bool) -> Self {
+		self.v1 = enabled;
+		self
 	}
 
 	pub fn with_strategy(mut self, strategy: ZenohTopicStrategy) -> Self {
@@ -48,11 +71,28 @@ impl<B: PublisherBackend> Publisher<B> {
 		self.backend
 	}
 
-	/// `frame` を MessagePack エンコードして strategy が指定する key に put する。
+	/// `frame` をエンコードして strategy が指定する key に put する。
+	///
+	/// `sender_id` が無ければ、この Publisher の値を入れる。
 	pub fn send(&mut self, frame: &UNMotionFrame) -> Result<(), Error> {
-		let key_expr = self.strategy.key_expr_for_frame(frame);
-		let payload = encode_frame(frame)?;
-		self.backend.put(&key_expr, &payload)
+		let named;
+		let frame = if frame.sender_id.is_some() {
+			frame
+		} else {
+			named = UNMotionFrame {
+				sender_id: Some(self.sender_id.clone()),
+				..frame.clone()
+			};
+			&named
+		};
+		self.backend.put(&self.strategy.key_expr_for_frame(frame), &encode_frame(frame)?)?;
+		if self.v1
+			&& let Some(payload) = encode_frame_v1(frame)?
+		{
+			let key_expr = self.strategy.clone().with_schema_major(1).key_expr_for_frame(frame);
+			self.backend.put(&key_expr, &payload)?;
+		}
+		Ok(())
 	}
 }
 
@@ -70,31 +110,29 @@ pub use real::ZenohSessionBackend;
 
 #[cfg(feature = "zenoh-transport")]
 mod real {
-	use zenoh::{Session, Wait};
+	use un_link_session::Session;
 
 	use super::PublisherBackend;
 	use crate::{Error, ZenohSessionConfig};
 
-	/// 実 Zenoh セッションをラップした Publisher バックエンド。
+	/// UNLink セッションをラップした Publisher バックエンド。
 	pub struct ZenohSessionBackend {
 		session: Session,
 	}
 
 	impl ZenohSessionBackend {
-		/// 既定設定 (`zenoh::Config::default()`) でセッションを開く。
+		/// 既定設定 (`local IPC`) でセッションを開く。
 		pub fn open_default() -> Result<Self, Error> {
 			Self::open(&ZenohSessionConfig::default())
 		}
 
 		/// listen endpoint や scouting policy を指定してセッションを開く。
 		pub fn open(config: &ZenohSessionConfig) -> Result<Self, Error> {
-			let session = zenoh::open(config.to_zenoh_config()?)
-				.wait()
-				.map_err(|e| Error::transport(format!("zenoh open failed: {e}")))?;
+			let session = config.open_link()?;
 			Ok(Self { session })
 		}
 
-		/// 既存の `zenoh::Session` を引き取る (Publisher と Subscriber でセッションを共有したい場合)。
+		/// 既存の `un_link_session::Session` を引き取る (Publisher と Subscriber でセッションを共有したい場合)。
 		pub fn from_session(session: Session) -> Self {
 			Self { session }
 		}
@@ -112,11 +150,7 @@ mod real {
 
 	impl PublisherBackend for ZenohSessionBackend {
 		fn put(&mut self, key_expr: &str, payload: &[u8]) -> Result<(), Error> {
-			self.session
-				.put(key_expr, payload.to_vec())
-				.wait()
-				.map_err(|e| Error::transport(format!("zenoh put failed on {key_expr}: {e}")))?;
-			Ok(())
+			self.session.motion(key_expr, payload).map_err(Error::transport)
 		}
 	}
 }

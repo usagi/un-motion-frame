@@ -1,94 +1,39 @@
-# UNMotionFrame
+# UNMotionFrame 2.0
 
-`un-motion-frame` リポジトリは、UNMotion と関連プロジェクトで使う **モーションフレーム
-スキーマと、その公式 transport ユーティリティ** を束ねた Cargo workspace である。
+A transport-independent motion schema for avatar, tracking, driving and AI applications.
+UNLink 1.0.1 carries live data over same-user local IPC or paired QUIC.
 
-| Crate | 役割 |
-|-------|------|
-| [`un-motion-frame`](crates/un-motion-frame) | トランスポート非依存のフレームスキーマ (`UNMotionFrame`、`MotionHeader`、`HumanoidPose` 等)。 |
-| [`un-motion-frame-zenoh`](crates/un-motion-frame-zenoh) | `UNMotionFrame` を Zenoh で Pub/Sub するための公式 wire 規約 (MessagePack エンコード、key expression、Publisher / Subscriber、テスト用 In-Memory / Replay バックエンド)。 |
+アバター、トラッキング、運転視点、AI共演者で姿勢と表情を交換するための規格。
+受信側は対象と送信元を区別し、一部の入力を解除しても他の入力を維持できる。
 
-`un-motion-frame` は意図的に transport を持たない。実行時の Pub/Sub を使いたい
-アプリケーションは `un-motion-frame-zenoh` (および将来追加され得る他 transport crate、
-例: `un-motion-frame-vmc`) と組み合わせる。命名規約は **payload-crate + transport-suffix**
-で、`tokio-tungstenite` (websocket transport on top of `tungstenite`) と同じ流儀。
+| Package | Version | Responsibility |
+|---|---|---|
+| un-motion-frame | 2.0.0 | Types, identity, validity and release rules |
+| un-link-session | 0.1.0 | Local fan-out, discovery and paired QUIC |
+| un-motion-frame-zenoh | 2.0.0 | Protobuf, legacy payloads and session API |
+| un-motion-frame-link | 0.1.0 | Typed routes and reconnect handling |
+| un-motion-frame-migrate | 2.0.0 | Offline settings and asset migration |
 
-## 利用例
+The historical crate name and feature zenoh-transport remain for source compatibility.
+No Zenoh runtime is required. Legacy Zenoh peers need an upgrade. VMCP remains an external adapter.
+旧版の設定や収録データを保全して移行する。従来のTCP接続は再ペアリングが必要。
 
-### スキーマだけ使いたい
-
-```toml
-[dependencies]
-un-motion-frame = "1.1"
-```
+## Example
 
 ```rust
-use un_motion_frame::UNMotionFrame;
-
-let frame = UNMotionFrame::new(1);
+use un_motion_frame::{CoordinateSpace, UNMotionFrame, live::{Controls, LiveFrame}};
+let mut frame = UNMotionFrame::new(1);
+frame.sender_id = Some("example-instance".into());
+frame.header.coordinate_space = CoordinateSpace::UNMotion;
+let live = LiveFrame::new(frame, Controls::default()).unwrap();
 ```
 
-### Zenoh で publish したい (UNMotion 側)
+## Specification and verification
 
-```toml
-[dependencies]
-un-motion-frame = "1.1"
-un-motion-frame-zenoh = "1.1"
-```
+[Schema](docs/schema.md) · [Live inputs](docs/live.md) · [Transport](docs/transport.md) · [Migration](docs/migration.md) · [Protobuf](crates/un-motion-frame-zenoh/proto/un_motion_frame_v2.proto)
 
-```rust
-use un_motion_frame::UNMotionFrame;
-use un_motion_frame_zenoh::{Publisher, ZenohSessionBackend, ZenohTopicStrategy};
+Run `cargo test --workspace --all-features -- --test-threads=1 --skip a_waiting_pc`.
+The excluded Linux discovery test announces a temporary service and requires an isolated network.
+Run `cargo package --workspace` to verify all archives before publication.
 
-let backend = ZenohSessionBackend::open_default()?;
-let mut publisher = Publisher::new(backend).with_strategy(ZenohTopicStrategy::default());
-publisher.send(&UNMotionFrame::new(1))?;
-# anyhow::Ok(())
-```
-
-### Zenoh から subscribe したい (UN Avatar 側)
-
-```rust
-use un_motion_frame_zenoh::{Subscriber, ZenohSubscriberBackend, ZenohTopicStrategy};
-
-let mut backend = ZenohSubscriberBackend::open_default()?;
-let subscriber = Subscriber::declare(&mut backend, ZenohTopicStrategy::default())?;
-
-while let Some(frame) = subscriber.try_recv_frame()? {
-    // retarget / render に流す
-}
-# anyhow::Ok(())
-```
-
-## スコープ
-
-`un-motion-frame`:
-
-- frame、signal、source、humanoid pose の共有データ構造。
-- timestamp、coordinate space、confidence、sample state の明示的な規約。
-- UN Avatar の retargeting に必要な humanoid、hand、gaze、expression の規約。
-- 生成元情報と小さなプロジェクト固有値のための metadata / extension slot。
-- 既定で有効な optional `serde` support。
-- 実行時 transport への依存なし。
-- UNMotion desktop application への依存なし。
-
-`un-motion-frame-zenoh`:
-
-- MessagePack エンコード / デコード。
-- schema major version を埋め込んだ key expression (`un-motion/frame/v1/...`)。
-- Pub / Sub の Backend trait と、Zenoh セッションを使った既定実装。
-- 自動探索の既定動作を維持したまま、固定TCP listen / connect endpointを指定する接続設定。
-- 統合テスト用の In-Memory / Replay バックエンド。
-
-## ドキュメント
-
-- [UNMotionFrame スキーマ v1.1.0](docs/schema.md)
-- [UNMotionFrame Zenoh Transport](docs/zenoh-transport.md)
-
-## ライセンス
-
-- [MIT](LICENSE)
-
-## 作者
-
-- [usagi / USAGI.NETWORK](https://usagi.network/)
+MIT · [License](LICENSE)

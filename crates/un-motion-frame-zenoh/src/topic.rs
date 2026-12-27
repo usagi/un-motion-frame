@@ -57,9 +57,40 @@ impl ZenohTopicStrategy {
 		format!("{trimmed}/v{}", self.schema_major)
 	}
 
+	/// Separate from draft.1, whose decoder silently drops control fields.
+	pub fn live_prefix(&self) -> Result<String, crate::Error> {
+		let base = self.base_key_expr.trim_end_matches('/');
+		if self.schema_major != 2
+			|| base
+				.split('/')
+				.any(|s| s.trim().is_empty() || s.contains(['*', '#', '?', '$']) || s.chars().any(char::is_control))
+		{
+			return Err(crate::Error::Live("invalid live base or version"));
+		}
+		let mode = match self.mode {
+			TopicMode::Frame => "frame",
+			TopicMode::ByPrimarySource => "source",
+			TopicMode::ByStreamId => "stream",
+		};
+		Ok(format!("unmf/live/v2/{mode}/{base}"))
+	}
+	pub fn live_key(&self, frame: &UNMotionFrame) -> Result<String, crate::Error> {
+		Ok(self.with_prefix(frame, self.live_prefix()?))
+	}
+	pub fn live_subscription(&self) -> Result<String, crate::Error> {
+		let mut key = self.live_prefix()?;
+		if self.mode != TopicMode::Frame {
+			key.push_str("/*")
+		}
+		Ok(key)
+	}
+
 	/// publish 1 フレームの key expression を組み立てる。
 	pub fn key_expr_for_frame(&self, frame: &UNMotionFrame) -> String {
-		let prefix = self.versioned_prefix();
+		self.with_prefix(frame, self.versioned_prefix())
+	}
+
+	fn with_prefix(&self, frame: &UNMotionFrame, prefix: String) -> String {
 		match self.mode {
 			TopicMode::Frame => prefix,
 			TopicMode::ByPrimarySource => {
@@ -93,6 +124,12 @@ impl ZenohTopicStrategy {
 			TopicMode::ByPrimarySource | TopicMode::ByStreamId => format!("{prefix}/**"),
 		}
 	}
+
+	/// `key` が、この base の何版か。ほかの base の key なら `None`。
+	pub fn major_of(&self, key: &str) -> Option<u16> {
+		let rest = key.strip_prefix(self.base_key_expr.trim_end_matches('/'))?.strip_prefix("/v")?;
+		rest.split('/').next()?.parse().ok()
+	}
 }
 
 /// Zenoh key segment として安全な文字列に変換する。
@@ -118,10 +155,10 @@ mod tests {
 	use un_motion_frame::{MotionSourceInfo, MotionSourceKind, TrackingState};
 
 	#[test]
-	fn default_strategy_uses_v1_segment() {
+	fn default_strategy_uses_v2_segment() {
 		let strategy = ZenohTopicStrategy::default();
-		assert_eq!(strategy.versioned_prefix(), "un-motion/frame/v1");
-		assert_eq!(strategy.subscribe_key_expr(), "un-motion/frame/v1");
+		assert_eq!(strategy.versioned_prefix(), "un-motion/frame/v2");
+		assert_eq!(strategy.subscribe_key_expr(), "un-motion/frame/v2");
 	}
 
 	#[test]
@@ -137,8 +174,8 @@ mod tests {
 			state: TrackingState::Valid,
 		});
 
-		assert_eq!(strategy.key_expr_for_frame(&frame), "un-motion/frame/v1/webcam_cam_0");
-		assert_eq!(strategy.subscribe_key_expr(), "un-motion/frame/v1/**");
+		assert_eq!(strategy.key_expr_for_frame(&frame), "un-motion/frame/v2/webcam_cam_0");
+		assert_eq!(strategy.subscribe_key_expr(), "un-motion/frame/v2/**");
 	}
 
 	#[test]
@@ -147,7 +184,7 @@ mod tests {
 		let mut frame = UNMotionFrame::new(1);
 		frame.header.stream_id = Some("rt0".to_string());
 
-		assert_eq!(strategy.key_expr_for_frame(&frame), "un-motion/frame/v1/rt0");
+		assert_eq!(strategy.key_expr_for_frame(&frame), "un-motion/frame/v2/rt0");
 	}
 
 	#[test]
@@ -155,7 +192,7 @@ mod tests {
 		let strategy = ZenohTopicStrategy::new("un-motion/frame", TopicMode::ByStreamId);
 		let frame = UNMotionFrame::new(1);
 
-		assert_eq!(strategy.key_expr_for_frame(&frame), "un-motion/frame/v1/default");
+		assert_eq!(strategy.key_expr_for_frame(&frame), "un-motion/frame/v2/default");
 	}
 
 	#[test]

@@ -1,19 +1,24 @@
 use un_motion_frame::UNMotionFrame;
 
-use crate::Error;
+use crate::{Error, wire};
 
-/// `UNMotionFrame` を MessagePack バイト列にエンコードする。
+/// `UNMotionFrame` を版2 の形 (Protocol Buffers) で書く。形は `proto/un_motion_frame_v2.proto`。
 ///
-/// `un-motion-frame-zenoh` の wire 規約上、Publisher 側はこの関数経由で payload を作る。
+/// 項目を番号で表すので、後の版で項目が増えても、古い受け手は知らない番号を飛ばして読める。
 pub fn encode_frame(frame: &UNMotionFrame) -> Result<Vec<u8>, Error> {
-	rmp_serde::to_vec(frame).map_err(Error::from)
+	if frame.header.magic != *b"UNMF" || frame.header.version_major != 2 {
+		return Err(Error::NotAFrame);
+	}
+	Ok(wire::encode(frame))
 }
 
-/// MessagePack バイト列を `UNMotionFrame` にデコードする。
+/// 版2 の形を `UNMotionFrame` として読む。
 ///
-/// Subscriber 側はこの関数経由で payload を解釈する。
+/// この版の知らない骨・指・信号は取り除いて返す。
 pub fn decode_frame(payload: &[u8]) -> Result<UNMotionFrame, Error> {
-	rmp_serde::from_slice(payload).map_err(Error::from)
+	let mut frame = wire::decode(payload)?;
+	frame.tidy();
+	Ok(frame)
 }
 
 #[cfg(test)]

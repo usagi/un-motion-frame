@@ -1,0 +1,10 @@
+[workspace]
+[package]
+name = "unmf-interop"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+un-motion-frame = { path = "../../crates/un-motion-frame" }
+un-motion-frame-zenoh = { path = "../../crates/un-motion-frame-zenoh", features = ["local-pipe"] }

@@ -1,0 +1,409 @@
+// UNMotionFrame 2 (UNMF 2) を運ぶ形。
+//
+// 草案。U.N. アプリの大型版と一緒に固めるまで、番号も変わる。
+// 固めた後は、使った番号を別の意味に使わない。項目を消す時は reserved に書く。
+//
+// Rust の側は src/wire.rs。両方がそろっている事を試験が確かめる。
+
+syntax = "proto3";
+
+package un.motion.v2;
+
+message Vec2 {
+  float x = 1;
+  float y = 2;
+}
+
+message Vec3 {
+  float x = 1;
+  float y = 2;
+  float z = 3;
+}
+
+message Quat {
+  float x = 1;
+  float y = 2;
+  float z = 3;
+  float w = 4;
+}
+
+// 無い欄は「送っていない」で、0 ではない。
+message Transform {
+  Vec3 translation = 1;
+  Quat rotation = 2;
+  Vec3 scale = 3;
+  Vec3 linear_velocity = 4;
+  Vec3 angular_velocity = 5;
+}
+
+message Header {
+  fixed32 magic = 1; // 0x464D4E55 (リトルエンディアンで "UNMF")。違えばこの形式ではない。
+  uint32 version_major = 2; // 2
+  uint32 version_minor = 3;
+  uint64 sequence = 4;
+  TimestampBasis timestamp_basis = 5;
+  fixed64 capture_timestamp_ns = 6;
+  fixed64 frame_timestamp_ns = 7;
+  fixed64 processed_timestamp_ns = 8;
+  CoordinateSpace coordinate_space = 9;
+  Handedness handedness = 10;
+  LengthUnit length_unit = 11;
+  optional string stream_id = 12;
+  optional uint64 expected_dt_ns = 13;
+}
+
+message Source {
+  string source_id = 1;
+  MotionSourceKind source_kind = 2;
+  optional string display_name = 3;
+  float confidence = 4;
+  optional uint64 latency_ns = 5;
+  TrackingState state = 6;
+}
+
+message Bone {
+  HumanoidBone bone = 1;
+  Transform transform = 2; // 親の骨から見た値。
+  float confidence = 3;
+  optional uint32 source_index = 4;
+  SampleState state = 5;
+}
+
+message Pose {
+  Transform root = 1;
+  repeated Bone bones = 2;
+}
+
+message Body {
+  TrackingState tracking_state = 1;
+  float confidence = 2;
+  Pose humanoid = 3;
+}
+
+message Expression {
+  ArkitExpression arkit = 1;
+  string name = 2; // arkit が 0 の時だけ。
+  float value = 3;
+  float confidence = 4;
+  optional uint32 source_index = 5;
+  SampleState state = 6;
+}
+
+message Face {
+  TrackingState tracking_state = 1;
+  float confidence = 2;
+  Transform head = 3;
+  repeated Expression expressions = 4;
+}
+
+message Gaze {
+  Vec3 origin = 1;
+  Vec3 direction = 2;
+  Vec3 target = 3;
+  float confidence = 4;
+  optional uint32 source_index = 5;
+}
+
+message Eyes {
+  TrackingState tracking_state = 1;
+  float confidence = 2;
+  Gaze left_gaze = 3;
+  Gaze right_gaze = 4;
+  Gaze combined_gaze = 5;
+  optional float blink_left = 6;
+  optional float blink_right = 7;
+}
+
+message FingerPose {
+  Finger finger = 1;
+  repeated Transform joints = 2;
+  float confidence = 3;
+}
+
+message Hand {
+  TrackingState tracking_state = 1;
+  float confidence = 2;
+  Transform wrist = 3;
+  repeated FingerPose fingers = 4;
+}
+
+// 使わない予定。値の欄は1つだけ入る。
+message Signal {
+  string name = 1;
+  optional bool flag = 2;
+  optional float scalar = 3;
+  Vec2 vec2 = 4;
+  Vec3 vec3 = 5;
+  Quat quat = 6;
+  float confidence = 7;
+  optional uint32 source_index = 8;
+  SampleState state = 9;
+}
+
+message Extension {
+  string namespace = 1;
+  string name = 2;
+  string value = 3;
+}
+
+message Metadata {
+  string schema_name = 1; // 空なら "UNMotionFrame"。
+  string schema_version = 2;
+  optional string producer = 3;
+  repeated string notes = 4;
+  repeated Extension extensions = 5;
+}
+
+message Subject {
+  SubjectKind kind = 1;
+  optional string id = 2; // 表示名ではなく、変わらない値。
+}
+
+// あ・い・う・え・お・閉じ。合計は 1 以下。
+message Mouth {
+  MouthOrigin origin = 1;
+  MouthState state = 2;
+  float a = 3;
+  float i = 4;
+  float u = 5;
+  float e = 6;
+  float o = 7;
+  float closed = 8;
+  optional uint64 age_ns = 9;
+}
+
+message PartInfo {
+  optional uint64 age_ns = 1; // 測ってから送るまで。
+  optional Absence absence = 2;
+  optional SampleState state = 3; // 1つずつの状態を持てない部位 (eyes や手) の状態。無ければ VALID。
+}
+
+message Parts {
+  PartInfo body = 1;
+  PartInfo face = 2;
+  PartInfo eyes = 3;
+  PartInfo left_hand = 4;
+  PartInfo right_hand = 5;
+}
+
+message Live {
+  repeated Channel release = 1;
+  repeated Channel lost = 2;
+}
+enum Channel {
+  CHANNEL_UNKNOWN = 0;
+  CHANNEL_BODY = 1;
+  CHANNEL_HEAD = 2;
+  CHANNEL_EXPRESSIONS = 3;
+  CHANNEL_EYES = 4;
+  CHANNEL_LEFT_HAND = 5;
+  CHANNEL_RIGHT_HAND = 6;
+  CHANNEL_VOICE = 7;
+  CHANNEL_SPEECH = 8;
+}
+
+message Frame {
+  Header header = 1;
+  repeated Source sources = 2;
+  Body body = 3;
+  Face face = 4;
+  Eyes eyes = 5;
+  Hand left_hand = 6;
+  Hand right_hand = 7;
+  repeated Signal signals = 8;
+  Metadata metadata = 9;
+  Subject subject = 10; // Required for live, including Owner.
+  Mouth mouth = 11; // 声から作った口。カメラの口は face に入る。
+  optional uint64 sent_age_ns = 12; // 測ってから送るまで。
+  Parts parts = 13;
+  optional string sender_id = 14; // 送り手ごとに重ならない値。
+  Live live = 15; // Present even when both lists are empty.
+}
+
+enum TimestampBasis {
+  TIMESTAMP_BASIS_UNKNOWN = 0;
+  TIMESTAMP_BASIS_UNIX_EPOCH = 1;
+  TIMESTAMP_BASIS_MONOTONIC = 2;
+  TIMESTAMP_BASIS_SOURCE_LOCAL = 3;
+}
+
+enum CoordinateSpace {
+  COORDINATE_SPACE_UNKNOWN = 0;
+  COORDINATE_SPACE_CAMERA = 1;
+  COORDINATE_SPACE_NORMALIZED_IMAGE = 2;
+  COORDINATE_SPACE_MODEL_LOCAL = 3;
+  COORDINATE_SPACE_MODEL_WORLD = 4;
+  COORDINATE_SPACE_VMC = 5;
+  COORDINATE_SPACE_UNMOTION = 6;
+}
+
+enum Handedness {
+  HANDEDNESS_UNKNOWN = 0;
+  HANDEDNESS_LEFT_HANDED = 1;
+  HANDEDNESS_RIGHT_HANDED = 2;
+}
+
+// NORMALIZED と 0 の位置は使わない。SHOULDER_WIDTH は両肩の間を 1 とする。
+enum LengthUnit {
+  LENGTH_UNIT_UNKNOWN = 0;
+  LENGTH_UNIT_METER = 1;
+  LENGTH_UNIT_CENTIMETER = 2;
+  LENGTH_UNIT_MILLIMETER = 3;
+  LENGTH_UNIT_NORMALIZED = 4;
+  LENGTH_UNIT_SHOULDER_WIDTH = 5;
+}
+
+enum TrackingState {
+  TRACKING_STATE_UNKNOWN = 0;
+  TRACKING_STATE_VALID = 1;
+  TRACKING_STATE_PARTIAL = 2;
+  TRACKING_STATE_LOST = 3;
+  TRACKING_STATE_RECOVERING = 4;
+  TRACKING_STATE_STALE = 5;
+}
+
+// 知らない状態は、使える値とみなさない。
+enum SampleState {
+  SAMPLE_STATE_MISSING = 0;
+  SAMPLE_STATE_VALID = 1;
+  SAMPLE_STATE_INFERRED = 2;
+  SAMPLE_STATE_HELD = 3;
+  SAMPLE_STATE_DECAYED = 4;
+  SAMPLE_STATE_FALLBACK = 5;
+}
+
+enum MotionSourceKind {
+  MOTION_SOURCE_KIND_UNKNOWN = 0;
+  MOTION_SOURCE_KIND_WEBCAM_POSE = 1;
+  MOTION_SOURCE_KIND_IMAGE_POSE = 2;
+  MOTION_SOURCE_KIND_VIDEO_POSE = 3;
+  MOTION_SOURCE_KIND_VMC_INPUT = 4;
+  MOTION_SOURCE_KIND_FACE_ID = 5;
+  MOTION_SOURCE_KIND_MANUAL = 6;
+  MOTION_SOURCE_KIND_DUMMY = 7;
+  MOTION_SOURCE_KIND_REPLAY = 8;
+}
+
+// 知らない骨は無視する。
+enum HumanoidBone {
+  HUMANOID_BONE_UNKNOWN = 0;
+  HUMANOID_BONE_HIPS = 1;
+  HUMANOID_BONE_SPINE = 2;
+  HUMANOID_BONE_CHEST = 3;
+  HUMANOID_BONE_UPPER_CHEST = 4;
+  HUMANOID_BONE_NECK = 5;
+  HUMANOID_BONE_HEAD = 6;
+  HUMANOID_BONE_LEFT_SHOULDER = 7;
+  HUMANOID_BONE_LEFT_UPPER_ARM = 8;
+  HUMANOID_BONE_LEFT_LOWER_ARM = 9;
+  HUMANOID_BONE_LEFT_HAND = 10;
+  HUMANOID_BONE_RIGHT_SHOULDER = 11;
+  HUMANOID_BONE_RIGHT_UPPER_ARM = 12;
+  HUMANOID_BONE_RIGHT_LOWER_ARM = 13;
+  HUMANOID_BONE_RIGHT_HAND = 14;
+  HUMANOID_BONE_LEFT_UPPER_LEG = 15;
+  HUMANOID_BONE_LEFT_LOWER_LEG = 16;
+  HUMANOID_BONE_LEFT_FOOT = 17;
+  HUMANOID_BONE_LEFT_TOES = 18;
+  HUMANOID_BONE_RIGHT_UPPER_LEG = 19;
+  HUMANOID_BONE_RIGHT_LOWER_LEG = 20;
+  HUMANOID_BONE_RIGHT_FOOT = 21;
+  HUMANOID_BONE_RIGHT_TOES = 22;
+  HUMANOID_BONE_LEFT_EYE = 23;
+  HUMANOID_BONE_RIGHT_EYE = 24;
+  HUMANOID_BONE_JAW = 25;
+}
+
+enum Finger {
+  FINGER_UNKNOWN = 0;
+  FINGER_THUMB = 1;
+  FINGER_INDEX = 2;
+  FINGER_MIDDLE = 3;
+  FINGER_RING = 4;
+  FINGER_LITTLE = 5;
+}
+
+// 0 と知らない種類では、どの体も動かさない。
+enum SubjectKind {
+  SUBJECT_KIND_UNKNOWN = 0;
+  SUBJECT_KIND_OWNER = 1;
+  SUBJECT_KIND_COMPANION = 2;
+  SUBJECT_KIND_OTHER = 3;
+}
+
+enum MouthOrigin {
+  MOUTH_ORIGIN_UNKNOWN = 0;
+  MOUTH_ORIGIN_VOICE = 1;
+  MOUTH_ORIGIN_SPEECH = 2;
+}
+
+enum MouthState {
+  MOUTH_STATE_UNKNOWN = 0;
+  MOUTH_STATE_ACTIVE = 1;
+  MOUTH_STATE_SILENT = 2;
+  MOUTH_STATE_MUTED = 3;
+}
+
+enum Absence {
+  ABSENCE_UNKNOWN = 0;
+  ABSENCE_OCCLUDED = 1;
+  ABSENCE_OUT_OF_VIEW = 2;
+  ABSENCE_DISABLED = 3;
+}
+
+// ARKit の 52 個。0 の時は Expression.name を使う。
+enum ArkitExpression {
+  ARKIT_EXPRESSION_UNKNOWN = 0;
+  ARKIT_EXPRESSION_BROW_DOWN_LEFT = 1;
+  ARKIT_EXPRESSION_BROW_DOWN_RIGHT = 2;
+  ARKIT_EXPRESSION_BROW_INNER_UP = 3;
+  ARKIT_EXPRESSION_BROW_OUTER_UP_LEFT = 4;
+  ARKIT_EXPRESSION_BROW_OUTER_UP_RIGHT = 5;
+  ARKIT_EXPRESSION_CHEEK_PUFF = 6;
+  ARKIT_EXPRESSION_CHEEK_SQUINT_LEFT = 7;
+  ARKIT_EXPRESSION_CHEEK_SQUINT_RIGHT = 8;
+  ARKIT_EXPRESSION_EYE_BLINK_LEFT = 9;
+  ARKIT_EXPRESSION_EYE_BLINK_RIGHT = 10;
+  ARKIT_EXPRESSION_EYE_LOOK_DOWN_LEFT = 11;
+  ARKIT_EXPRESSION_EYE_LOOK_DOWN_RIGHT = 12;
+  ARKIT_EXPRESSION_EYE_LOOK_IN_LEFT = 13;
+  ARKIT_EXPRESSION_EYE_LOOK_IN_RIGHT = 14;
+  ARKIT_EXPRESSION_EYE_LOOK_OUT_LEFT = 15;
+  ARKIT_EXPRESSION_EYE_LOOK_OUT_RIGHT = 16;
+  ARKIT_EXPRESSION_EYE_LOOK_UP_LEFT = 17;
+  ARKIT_EXPRESSION_EYE_LOOK_UP_RIGHT = 18;
+  ARKIT_EXPRESSION_EYE_SQUINT_LEFT = 19;
+  ARKIT_EXPRESSION_EYE_SQUINT_RIGHT = 20;
+  ARKIT_EXPRESSION_EYE_WIDE_LEFT = 21;
+  ARKIT_EXPRESSION_EYE_WIDE_RIGHT = 22;
+  ARKIT_EXPRESSION_JAW_FORWARD = 23;
+  ARKIT_EXPRESSION_JAW_LEFT = 24;
+  ARKIT_EXPRESSION_JAW_OPEN = 25;
+  ARKIT_EXPRESSION_JAW_RIGHT = 26;
+  ARKIT_EXPRESSION_MOUTH_CLOSE = 27;
+  ARKIT_EXPRESSION_MOUTH_DIMPLE_LEFT = 28;
+  ARKIT_EXPRESSION_MOUTH_DIMPLE_RIGHT = 29;
+  ARKIT_EXPRESSION_MOUTH_FROWN_LEFT = 30;
+  ARKIT_EXPRESSION_MOUTH_FROWN_RIGHT = 31;
+  ARKIT_EXPRESSION_MOUTH_FUNNEL = 32;
+  ARKIT_EXPRESSION_MOUTH_LEFT = 33;
+  ARKIT_EXPRESSION_MOUTH_LOWER_DOWN_LEFT = 34;
+  ARKIT_EXPRESSION_MOUTH_LOWER_DOWN_RIGHT = 35;
+  ARKIT_EXPRESSION_MOUTH_PRESS_LEFT = 36;
+  ARKIT_EXPRESSION_MOUTH_PRESS_RIGHT = 37;
+  ARKIT_EXPRESSION_MOUTH_PUCKER = 38;
+  ARKIT_EXPRESSION_MOUTH_RIGHT = 39;
+  ARKIT_EXPRESSION_MOUTH_ROLL_LOWER = 40;
+  ARKIT_EXPRESSION_MOUTH_ROLL_UPPER = 41;
+  ARKIT_EXPRESSION_MOUTH_SHRUG_LOWER = 42;
+  ARKIT_EXPRESSION_MOUTH_SHRUG_UPPER = 43;
+  ARKIT_EXPRESSION_MOUTH_SMILE_LEFT = 44;
+  ARKIT_EXPRESSION_MOUTH_SMILE_RIGHT = 45;
+  ARKIT_EXPRESSION_MOUTH_STRETCH_LEFT = 46;
+  ARKIT_EXPRESSION_MOUTH_STRETCH_RIGHT = 47;
+  ARKIT_EXPRESSION_MOUTH_UPPER_UP_LEFT = 48;
+  ARKIT_EXPRESSION_MOUTH_UPPER_UP_RIGHT = 49;
+  ARKIT_EXPRESSION_NOSE_SNEER_LEFT = 50;
+  ARKIT_EXPRESSION_NOSE_SNEER_RIGHT = 51;
+  ARKIT_EXPRESSION_TONGUE_OUT = 52;
+}

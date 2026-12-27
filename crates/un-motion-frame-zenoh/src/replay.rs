@@ -22,7 +22,7 @@ impl ReplayBackend {
 		Self::default()
 	}
 
-	/// MessagePack エンコードを介してフレームを 1 つキューに積む。
+	/// エンコードを介してフレームを 1 つキューに積む。
 	pub fn push_frame(&mut self, key_expr: impl Into<String>, frame: &UNMotionFrame) -> Result<(), Error> {
 		let payload = encode_frame(frame)?;
 		self.push_payload(key_expr, payload);
@@ -59,8 +59,7 @@ impl SubscriberBackend for ReplayBackend {
 	fn declare_frame_subscriber(&mut self, _key_expr: &str) -> Result<SubscriptionHandle, Error> {
 		let (tx, rx) = crossbeam_channel::unbounded::<ReceivedMessage>();
 		for (key, payload) in self.queued.drain(..) {
-			tx
-				.send(ReceivedMessage { key_expr: key, payload })
+			tx.send(ReceivedMessage { key_expr: key, payload })
 				.map_err(|e| Error::transport(format!("replay send failed: {e}")))?;
 		}
 		self.live_sender = Some(tx);

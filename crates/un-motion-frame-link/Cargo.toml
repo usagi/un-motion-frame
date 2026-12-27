@@ -1,0 +1,19 @@
+[package]
+name = "un-motion-frame-link"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+include = ["src/**", "LICENSE", "README.md", "proto/**", "tests/**", "examples/**"]
+authors.workspace = true
+repository.workspace = true
+description = "Typed UNMotionFrame streaming over UNLink"
+readme = "../../README.md"
+[dependencies]
+un-link = "=1.0.1"
+un-motion-frame.workspace=true
+un-motion-frame-zenoh = { path="../un-motion-frame-zenoh", version = "=2.0.0", default-features = false }
+tokio = {version="1",features=["rt","sync","macros","time"]}
+serde_json="1"
+
+[lints]
+workspace = true

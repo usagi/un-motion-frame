@@ -1,0 +1,19 @@
+name: Verify UNMF
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    strategy:
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target/review
+      CARGO_BUILD_JOBS: 3
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo test --locked --workspace -- --test-threads=1 --skip a_waiting_pc
+      - run: cargo test --locked --workspace --all-features -- --test-threads=1 --skip a_waiting_pc
+      - run: python docs/check_packages.py --locked
+      - run: python docs/check_consumer.py --cached
